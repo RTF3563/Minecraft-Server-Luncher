@@ -1,0 +1,66 @@
+{
+  "name": "furnace-server-launcher",
+  "productName": "Furnace",
+  "version": "0.1.0",
+  "description": "개인용 마인크래프트 서버팩 런처",
+  "author": "RTF3563",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-renderer.mjs",
+    "test": "npm run build && node --test dist/test/*.test.js",
+    "start": "npm run build && electron .",
+    "dist:win": "npm run build && electron-builder --win nsis --publish never",
+    "release:win": "npm run build && electron-builder --win nsis --publish always"
+  },
+  "dependencies": {
+    "adm-zip": "^0.6.0",
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "electron": "^45.3.2",
+    "electron-builder": "^26.18.0",
+    "typescript": "^5.9.3"
+  },
+  "build": {
+    "appId": "com.rtf3563.furnace",
+    "productName": "Furnace",
+    "artifactName": "Furnace-Setup-${version}.${ext}",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**",
+      "!dist/test/**",
+      "package.json"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Furnace",
+      "multiLanguageInstaller": true,
+      "installerLanguages": [
+        "ko_KR",
+        "en_US"
+      ],
+      "language": "1042"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "RTF3563",
+        "repo": "Minecraft-Server-Luncher",
+        "releaseType": "draft"
+      }
+    ]
+  }
+}

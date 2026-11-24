@@ -1,0 +1,35 @@
+# 런처 설치 파일 만들기: package.json의 version을 올려서 main에 push하면 Releases에
+#   Furnace-Setup-x.y.z.exe 생성 (설치된 런처는 이 Releases를 보고 스스로 업데이트: latest.yml)
+name: 런처 배포
+on:
+  push:
+    branches: [main]
+    paths: ["package.json"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+        shell: bash
+      - name: 설치 파일 빌드 + Releases 업로드
+        run: npm run release:win
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Releases 공개 (초안 → 공개)
+        shell: bash
+        run: |
+          V="v$(node -p "require('./package.json').version")"
+          gh release edit "$V" --draft=false --latest --title "Furnace $V"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
