@@ -22,6 +22,13 @@ jobs:
       - run: npm ci
       - run: npm test
         shell: bash
+      - name: Releases 초안 먼저 만들기 (electron-builder가 파일마다 초안을 따로 만드는 것 방지)
+        shell: bash
+        run: |
+          V="v$(node -p "require('./package.json').version")"
+          gh release view "$V" >/dev/null 2>&1 || gh release create "$V" --draft --title "Furnace $V" --notes ""
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: 설치 파일 빌드 + Releases 업로드
         run: npm run release:win
         env:
