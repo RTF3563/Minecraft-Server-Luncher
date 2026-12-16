@@ -248,32 +248,44 @@ test("받은 Java 압축 풀기 → runtime/java-<버전>", async () => {
   assert.equal(find(rt, []).length, 1);
 });
 
-test("월드 백업: 공간이 모자라면 오래된 백업부터 지우고, 그래도 모자라면 이유를 알려 줌", async () => {
+test("월드 백업: 공간이 모자라면 가장 오래된 백업부터 필요한 만큼만 지우고 새로 저장", async () => {
   const d = tmp();
   put(d, "world/level.dat", "x".repeat(1000));
   const root = path.join(d, "backups");
+  const MB = 1024 ** 2;
   const old = ["2020-01-01-00-00-01", "2020-01-01-00-00-02", "2020-01-01-00-00-03"];
-  for (const f of old) put(d, `backups/${f}/world/level.dat`, "old");
+  for (const f of old) {
+    put(d, `backups/${f}/world/level.dat`, "");
+    fs.truncateSync(path.join(root, f, "world", "level.dat"), 40 * MB); // 40MB짜리 백업 (실제 디스크는 안 씀)
+  }
   put(d, "backups/2020-01-01-00-00-09.part/world/level.dat", "남은 찌꺼기");
 
-  // 오래된 것을 지우면 공간이 생기는 경우 → 백업 성공, 보관 개수 유지
-  let calls = 0;
-  const where = await backupWorlds(d, { keep: 3, freeSpace: async () => (calls++ === 0 ? 0 : 10 * 1024 ** 3) });
+  // 가짜 드라이브: 남은 공간 30MB + 지운 백업만큼 늘어남 (필요한 공간은 64MB 남짓)
+  const freeSpace = async () => 30 * MB + 40 * MB * old.filter((f) => !fs.existsSync(path.join(root, f))).length;
+  let pruned: string[] = [];
+  const where = await backupWorlds(d, { keep: 5, freeSpace, onPruned: (n) => (pruned = n) });
   assert.ok(where);
-  assert.equal(calls, 2, "모자라서 한 번 지우고 다시 잼");
+  assert.deepEqual(pruned, ["2020-01-01-00-00-01"], "가장 오래된 것 하나만 지우면 충분");
   const list = await listBackups(root);
   assert.equal(list.length, 3);
-  assert.ok(!list.includes("2020-01-01-00-00-01"));
+  assert.ok(list.includes("2020-01-01-00-00-02") && list.includes(path.basename(where!)));
   assert.ok(!fs.existsSync(path.join(root, "2020-01-01-00-00-09.part")), "실패하다 남은 .part 폴더 정리");
+  assert.equal(fmtBytes(5 * 1024 ** 3), "5.0GB");
+  assert.equal(fmtBytes(300 * MB), "300MB");
+});
 
-  // 끝까지 모자라면 → n.backupNoSpace + 원인 안내, 기존 백업 중 keep-1개는 남음
+test("월드 백업: 예전 백업을 다 지워도 모자라면 하나도 지우지 않고 이유를 알려 줌", async () => {
+  const d = tmp();
+  put(d, "world/level.dat", "x".repeat(1000));
+  const root = path.join(d, "backups");
+  for (const f of ["2020-01-01-00-00-01", "2020-01-01-00-00-02"]) put(d, `backups/${f}/world/level.dat`, "old");
+  let pruned = false;
   await assert.rejects(
-    backupWorlds(d, { keep: 3, freeSpace: async () => 1024 }),
+    backupWorlds(d, { keep: 3, freeSpace: async () => 1024, onPruned: () => (pruned = true) }),
     (e: any) => e instanceof AppError && e.key === "n.backupNoSpace" && e.hint?.key === "c.backupSpace" && !!e.vars.need,
   );
-  assert.equal((await listBackups(root)).length, 2);
-  assert.equal(fmtBytes(5 * 1024 ** 3), "5.0GB");
-  assert.equal(fmtBytes(300 * 1024 ** 2), "300MB");
+  assert.equal(pruned, false);
+  assert.equal((await listBackups(root)).length, 2, "기존 백업은 그대로");
 });
 
 test("월드 백업: 다른 폴더에 두기 · 월드 안은 거절", async () => {

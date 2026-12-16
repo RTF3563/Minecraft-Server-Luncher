@@ -127,6 +127,8 @@ export interface BackupOptions {
   /** 백업을 둘 폴더 (기본 서버 폴더\backups) */
   root?: string;
   onProgress?: CopyProgress;
+  /** 공간이 모자라 오래된 백업을 지웠을 때 (지운 백업 이름, 오래된 것부터) */
+  onPruned?: (names: string[]) => void;
   /** 테스트용: 남은 공간 재기 */
   freeSpace?: (dir: string) => Promise<number | undefined>;
 }
@@ -153,23 +155,34 @@ export async function backupWorlds(dir: string, opts: BackupOptions = {}): Promi
     bytes += m.bytes;
   }
 
-  // 남은 공간 확인 (모자라면 어차피 지워질 오래된 백업부터 먼저 지우고 다시)
+  // 남은 공간 확인: 모자라면 가장 오래된 백업부터 필요한 만큼만 지우고 새로 저장
   await fs.promises.mkdir(root, { recursive: true });
   await removeLeftovers(root);
   const measureFree = opts.freeSpace ?? freeBytes;
   const need = bytes + Math.max(64 * 1024 ** 2, Math.round(bytes * 0.02));
   let free = await measureFree(root);
   if (free !== undefined && free < need) {
-    await pruneBackups(root, keep - 1);
-    free = await measureFree(root);
-    if (free !== undefined && free < need) {
+    const noSpace = (f: number) => {
       const drive = driveOf(root);
-      throw new AppError(
+      return new AppError(
         "n.backupNoSpace",
-        { need: fmtBytes(need), free: fmtBytes(free), drive },
-        { key: "c.backupSpace", vars: { drive, world: fmtBytes(bytes), keep } },
+        { need: fmtBytes(need), free: fmtBytes(f), drive },
+        { key: "c.backupSpace", vars: { drive, world: fmtBytes(bytes) } },
       );
+    };
+    // 몇 개를 지우면 되는지 먼저 계산 → 다 지워도 모자라면 하나도 지우지 않음
+    const plan: string[] = [];
+    let freed = 0;
+    for (const name of await listBackups(root)) {
+      if (free + freed >= need) break;
+      plan.push(name);
+      freed += (await measure(path.join(root, name)).catch(() => ({ bytes: 0 }))).bytes;
     }
+    if (free + freed < need) throw noSpace(free);
+    for (const name of plan) await fs.promises.rm(path.join(root, name), { recursive: true, force: true });
+    if (plan.length) opts.onPruned?.(plan);
+    free = await measureFree(root);
+    if (free !== undefined && free < need) throw noSpace(free);
   }
 
   let done = 0;

@@ -174,6 +174,7 @@ async function prepare(serverId: string, progress: ProgressFn, auto: boolean, no
         keep: s.backupKeep,
         root: s.backupDir,
         onProgress: (d, t) => progress("label.backup", d, t),
+        onPruned: (names) => notices.push({ level: "warn", key: "n.backupPruned", vars: { n: names.length, names: names.join(", ") } }),
       });
       notices.push(where ? { level: "info", key: "n.backupDone", vars: { path: where } } : { level: "info", key: "n.noWorld" });
     } catch (e: any) {
