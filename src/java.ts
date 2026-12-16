@@ -10,6 +10,7 @@ import * as path from "path";
 import AdmZip from "adm-zip";
 import { download, getJson } from "./http";
 import { AppError } from "./errors";
+import { explainError, rawMessage } from "./diagnose";
 
 export interface JavaInstall {
   /** java.exe (콘솔 프로그램) */
@@ -127,7 +128,7 @@ export async function downloadJava(runtimeDir: string, major: number, onProgress
   try {
     assets = await getJson<any[]>(url, 2);
   } catch (e: any) {
-    throw new AppError("n.javaFail", { major, msg: e?.message ?? String(e) });
+    throw new AppError("n.javaFail", { major, msg: rawMessage(e) }, explainError(e));
   }
   const pkg = assets?.[0]?.binary?.package;
   if (!pkg?.link) throw new AppError("n.javaNone", { major });
@@ -137,7 +138,7 @@ export async function downloadJava(runtimeDir: string, major: number, onProgress
     return await installJavaArchive(runtimeDir, major, archive);
   } catch (e: any) {
     if (e instanceof AppError) throw e;
-    throw new AppError("n.javaFail", { major, msg: e?.message ?? String(e) });
+    throw new AppError("n.javaFail", { major, msg: rawMessage(e) }, explainError(e));
   } finally {
     await fs.promises.rm(archive, { force: true }).catch(() => {});
   }

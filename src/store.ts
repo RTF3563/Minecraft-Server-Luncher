@@ -17,7 +17,14 @@ export interface ServerConfig {
   script?: string;
   /** 추가 Java 옵션 (자동 실행일 때만) */
   jvmArgs: string;
+  /** 켜기 전 월드 백업: 최근 몇 개를 남길지 */
+  backupKeep: number;
+  /** 백업을 둘 폴더 (없으면 서버 폴더\backups) */
+  backupDir?: string;
 }
+
+export const BACKUP_KEEP_DEFAULT = 5;
+export const BACKUP_KEEP_MAX = 20;
 
 export interface AppSettings {
   /** auto = 컴퓨터 언어를 따름 */
@@ -41,12 +48,14 @@ export function newServer(dir: string, name?: string): ServerConfig {
     java: { mode: "auto" },
     launch: "auto",
     jvmArgs: "",
+    backupKeep: BACKUP_KEEP_DEFAULT,
   };
 }
 
 function clean(s: any): ServerConfig | null {
   if (!s || typeof s.id !== "string" || typeof s.dir !== "string") return null;
   const mem = Number(s.memoryMb);
+  const keep = Math.round(Number(s.backupKeep));
   return {
     id: s.id,
     name: typeof s.name === "string" && s.name.trim() ? s.name.trim().slice(0, 64) : path.basename(s.dir),
@@ -56,6 +65,8 @@ function clean(s: any): ServerConfig | null {
     launch: s.launch === "script" ? "script" : "auto",
     script: typeof s.script === "string" ? s.script : undefined,
     jvmArgs: typeof s.jvmArgs === "string" ? s.jvmArgs : "",
+    backupKeep: Number.isFinite(keep) && keep >= 1 ? Math.min(BACKUP_KEEP_MAX, keep) : BACKUP_KEEP_DEFAULT,
+    backupDir: typeof s.backupDir === "string" && s.backupDir.trim() ? s.backupDir : undefined,
   };
 }
 

@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld("fur", {
   refresh: invoke("refresh"),
   javas: invoke("javas"),
   chooseJava: invoke("choose-java"),
+  chooseBackupDir: invoke("choose-backup-dir"),
   start: invoke("start"),
   stop: invoke("stop"),
   restart: invoke("restart"),

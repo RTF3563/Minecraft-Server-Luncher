@@ -138,6 +138,18 @@
       </label>
       <p class="hint" data-i18n="settings.applyHint"></p>
 
+      <span class="field-label" data-i18n="settings.backup"></span>
+      <label id="keep-slider" class="slider mc-btn">
+        <input id="keep" type="range" min="1" max="20" step="1" />
+        <span class="slider-label"><span data-i18n="settings.backupKeep"></span>: <output id="keep-out"></output></span>
+      </label>
+      <div class="dir-row">
+        <span id="backup-dir" class="mc-input dir"></span>
+        <button id="backup-choose" class="mc-btn" data-i18n="settings.backupChoose"></button>
+        <button id="backup-reset" class="mc-btn" data-i18n="settings.backupReset"></button>
+      </div>
+      <p id="backup-hint" class="hint"></p>
+
       <span class="field-label" data-i18n="settings.dir"></span>
       <div class="dir-row">
         <span id="set-dir" class="mc-input dir"></span>

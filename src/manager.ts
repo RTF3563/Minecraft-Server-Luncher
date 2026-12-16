@@ -6,7 +6,8 @@
  */
 import { EventEmitter } from "events";
 import { ChildProcess, spawn as nodeSpawn, SpawnOptions } from "child_process";
-import { AppError } from "./errors";
+import { AppError, Cause } from "./errors";
+import { diagnoseLog, explainError, explainSpawn, rawMessage } from "./diagnose";
 import { Command } from "./launch";
 
 export type Phase = "stopped" | "preparing" | "starting" | "running" | "stopping" | "restarting";
@@ -17,11 +18,15 @@ export interface Notice {
   level: Level;
   key: string;
   vars?: Record<string, string | number>;
+  /** 원인·해결 안내 (key는 renderer/i18n.js의 "c." 항목) */
+  hint?: Cause;
 }
 
 export interface LaunchSpec extends Command {
   serverId: string;
   notices?: Notice[];
+  /** 크래시 원인 안내에 씀 (포트가 이미 쓰이는 중 등) */
+  port?: number;
 }
 
 export type ProgressFn = (label: string, done: number, total: number) => void;
@@ -122,6 +127,8 @@ export class ServerManager extends EventEmitter {
   private halted = false;
   private crashTimes: number[] = [];
   private retries = 0;
+  /** 크래시 원인을 찾으려고 남겨 두는 마지막 로그 */
+  private recent: string[] = [];
   /** 운영자가 켜 두길 원함 (정지 버튼·stop 명령이면 false) */
   private wanted = false;
   /** 지금 종료는 우리가(정지) 시킨 것 */
@@ -161,8 +168,8 @@ export class ServerManager extends EventEmitter {
     this.phase = p;
     this.emit("phase", this.snapshot());
   }
-  private notice(level: Level, key: string, vars?: Record<string, string | number>) {
-    this.emit("notice", { level, key, vars });
+  private notice(level: Level, key: string, vars?: Record<string, string | number>, hint?: Cause) {
+    this.emit("notice", hint ? { level, key, vars, hint } : { level, key, vars });
   }
   private progress: ProgressFn = (label, done, total) => this.emit("progress", { label, done, total });
 
@@ -229,8 +236,8 @@ export class ServerManager extends EventEmitter {
       spec = await this.deps.prepare(this.serverId!, this.progress, auto, (n) => this.emit("notice", n));
     } catch (e: any) {
       this.progress("", 0, 0);
-      if (e instanceof AppError) this.notice("error", e.key, e.vars);
-      else this.notice("error", "n.prepareFail", { msg: e?.message ?? String(e) });
+      if (e instanceof AppError) this.notice("error", e.key, e.vars, e.hint);
+      else this.notice("error", "n.prepareFail", { msg: rawMessage(e) }, explainError(e));
       if (auto && this.wanted && this.retries < this.t.maxRetries) {
         this.retries++;
         this.notice("warn", "n.retry", { sec: Math.round(this.t.retryDelayMs / 1000), n: this.retries, max: this.t.maxRetries });
@@ -257,6 +264,7 @@ export class ServerManager extends EventEmitter {
   private spawnServer(spec: LaunchSpec) {
     this.players.clear();
     this.emit("players", []);
+    this.recent = [];
     this.expectingExit = false;
     this.stopCommandSeen = false;
     this.setPhase("starting");
@@ -270,7 +278,7 @@ export class ServerManager extends EventEmitter {
         windowsVerbatimArguments: spec.verbatim,
       });
     } catch (e: any) {
-      this.notice("error", "n.spawnFail", { msg: e?.message ?? String(e) });
+      this.notice("error", "n.spawnFail", { msg: rawMessage(e) }, explainSpawn(e, spec.command));
       return this.onExit(-1);
     }
     this.child = child;
@@ -300,7 +308,7 @@ export class ServerManager extends EventEmitter {
     child.on("error", (e) => {
       if (exited) return;
       exited = true;
-      this.notice("error", "n.spawnFail", { msg: e.message });
+      this.notice("error", "n.spawnFail", { msg: rawMessage(e) }, explainSpawn(e, spec.command));
       this.onExit(-1);
     });
     child.on("exit", (code, signal) => {
@@ -312,6 +320,8 @@ export class ServerManager extends EventEmitter {
 
   private onLine(line: string) {
     this.emit("line", line);
+    this.recent.push(line);
+    if (this.recent.length > 600) this.recent.splice(0, this.recent.length - 400);
     if (this.phase === "starting" && DONE_RE.test(line)) {
       this.startedAt = Date.now();
       this.setPhase("running");
@@ -351,12 +361,13 @@ export class ServerManager extends EventEmitter {
     }
     // 크래시 또는 알 수 없는 종료
     const now = Date.now();
+    const hint = this.diagnose();
     this.crashTimes = [...this.crashTimes.filter((t) => now - t < this.t.crashWindowMs), now];
     if (this.crashTimes.length >= this.t.maxCrashes) {
-      this.haltNow();
+      this.haltNow(hint);
       return this.setPhase("stopped");
     }
-    this.notice("warn", "n.crashed", { code: code ?? "?", sec: Math.round(this.t.restartDelayMs / 1000) });
+    this.notice("warn", "n.crashed", { code: code ?? "?", sec: Math.round(this.t.restartDelayMs / 1000) }, hint);
     this.setPhase("restarting");
     this.timer = setTimeout(() => {
       this.timer = null;
@@ -364,10 +375,19 @@ export class ServerManager extends EventEmitter {
     }, this.t.restartDelayMs);
   }
 
-  private haltNow() {
+  private haltNow(hint?: Cause) {
     this.halted = true;
     this.wanted = false;
-    this.notice("error", "n.crashLoop", { n: this.t.maxCrashes, min: Math.round(this.t.crashWindowMs / 60000) });
+    this.notice("error", "n.crashLoop", { n: this.t.maxCrashes, min: Math.round(this.t.crashWindowMs / 60000) }, hint);
+  }
+
+  /** 마지막 로그로 크래시 원인 추측 */
+  private diagnose(): Cause | undefined {
+    try {
+      return diagnoseLog(this.recent, { port: this.spec?.port });
+    } catch {
+      return undefined;
+    }
   }
 
   /** stop 명령 → 기다림 → 오래 걸리면 강제 종료 */
