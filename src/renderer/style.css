@@ -176,6 +176,7 @@ button:disabled { cursor: default; }
 .console .fur.success { color: #8fe06a; }
 .console .fur.error { color: #ff7a6a; }
 .console .fur.warn { color: #ffcf5c; }
+.console .fur.hint { color: #e8d9a8; font-family: var(--text); font-size: 12px; }
 .console::-webkit-scrollbar, .server-list::-webkit-scrollbar, .options::-webkit-scrollbar { width: 8px; }
 .console::-webkit-scrollbar-thumb, .server-list::-webkit-scrollbar-thumb, .options::-webkit-scrollbar-thumb { background: #4a4a4a; }
 
@@ -196,6 +197,7 @@ button:disabled { cursor: default; }
 .info dt { color: var(--ink-muted); text-shadow: var(--shadow-text); white-space: nowrap; }
 .info dd { margin: 0; font-family: var(--text); font-size: 12.5px; line-height: 1.5; color: var(--ink-dim); user-select: text; }
 .info dd.bad { color: var(--red-hi); }
+.info dd.warn { color: #ffcf5c; }
 
 /* 아래 막대 */
 .dock {
@@ -296,7 +298,7 @@ button:disabled { cursor: default; }
 .drop { position: fixed; inset: 32px 0 0 0; z-index: 120; background: rgba(0,0,0,.55); display: grid; place-items: center; pointer-events: none; }
 .drop-box { padding: 28px 40px; border: 4px dashed var(--fire); background: rgba(20,20,22,.9); font-size: 18px; text-shadow: var(--shadow-text); }
 
-.toast { position: fixed; right: 20px; top: 48px; max-width: 520px; padding: 10px 14px; font-family: var(--text); font-size: 13px; user-select: text; border-left: 4px solid var(--yellow); z-index: 110; }
+.toast { position: fixed; right: 20px; top: 48px; max-width: 520px; padding: 10px 14px; font-family: var(--text); font-size: 13px; user-select: text; border-left: 4px solid var(--yellow); z-index: 110; white-space: pre-line; }
 
 @media (max-width: 1180px) {
   .facts div:last-child { display: none; }

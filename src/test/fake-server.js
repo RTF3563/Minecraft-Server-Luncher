@@ -11,6 +11,11 @@ const players = new Set();
 say("Starting minecraft server version 26.3");
 setTimeout(() => {
   if (mode === "crash-on-start") process.exit(1);
+  if (mode === "bind-fail") {
+    process.stdout.write("[12:00:00] [Server thread/WARN]: **** FAILED TO BIND TO PORT!\n");
+    process.stdout.write("[12:00:00] [Server thread/WARN]: The exception was: java.net.BindException: Address already in use: bind\n");
+    return setTimeout(() => process.exit(1), 20);
+  }
   say('Done (1.234s)! For help, type "help"');
   if (mode === "crash-after-start") setTimeout(() => process.exit(1), 50);
 }, 60);

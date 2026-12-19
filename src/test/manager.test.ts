@@ -19,7 +19,7 @@ function harness() {
       prepare: async (id, _p, auto): Promise<LaunchSpec> => {
         calls.push(`prepare:${id}:${auto ? "auto" : "manual"}`);
         if (failPrepare) throw new Error("no java");
-        return { command: process.execPath, args: [FAKE], cwd: dir, serverId: id, script: false };
+        return { command: process.execPath, args: [FAKE], cwd: dir, serverId: id, script: false, port: 25570 };
       },
       spawn: (cmd, args, opts) => require("child_process").spawn(cmd, args, { ...opts, env: { ...process.env, FAKE_LOG: log, FAKE_MODE: mode } }),
     },
@@ -175,4 +175,35 @@ test("시작 파일 끝의 pause에 키를 보내 끝냄", async () => {
 test("콘솔 글자: UTF-8 · CP949", () => {
   assert.equal(decodeLine(Buffer.from("안녕", "utf8")), "안녕");
   assert.equal(decodeLine(Buffer.from([0xbe, 0xc8, 0xb3, 0xe7])), "안녕");
+});
+
+test("크래시 알림에 원인 추측을 같이 붙임 (포트가 이미 쓰이는 중)", async () => {
+  const h = harness();
+  try {
+    h.setMode("bind-fail");
+    await h.m.start("a");
+    await until(() => h.notices.some((n) => n.key === "n.crashLoop"));
+    const crashed = h.notices.find((n) => n.key === "n.crashed");
+    assert.equal(crashed?.hint?.key, "c.portInUse");
+    assert.equal(crashed?.hint?.vars?.port, 25570);
+    assert.equal(h.notices.find((n) => n.key === "n.crashLoop")?.hint?.key, "c.portInUse");
+  } finally {
+    await h.m.shutdown();
+    h.cleanup();
+  }
+});
+
+test("준비 실패: 원인을 모르는 오류는 원래 메시지만", async () => {
+  const h = harness();
+  try {
+    h.setFail(true);
+    await h.m.start("a");
+    await until(() => h.m.snapshot().phase === "stopped");
+    const n = h.notices.find((x) => x.key === "n.prepareFail");
+    assert.equal(n?.vars?.msg, "no java");
+    assert.equal(n?.hint, undefined);
+  } finally {
+    await h.m.shutdown();
+    h.cleanup();
+  }
 });

@@ -5,12 +5,13 @@ import * as path from "path";
 import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from "electron";
 import { autoUpdater } from "electron-updater";
 import { AppError } from "./errors";
+import { explainError, inOneDrive, rawMessage } from "./diagnose";
 import { Detection, detectServer, requiredJava } from "./detect";
 import { downloadJava, findJavas, inspectJavaExe, JavaInstall, pickJava } from "./java";
 import { autoCommand, scriptCommand } from "./launch";
 import { LaunchSpec, Notice, ProgressFn, ServerManager } from "./manager";
 import { ServerConfig, Store } from "./store";
-import { acceptEula, backupsDir, backupWorlds, eulaAccepted, serverPort } from "./world";
+import { acceptEula, backupsDir, backupWorlds, eulaAccepted, serverPort, worldFolders } from "./world";
 
 const APP_ID = "com.rtf3563.furnace";
 app.setName("Furnace");
@@ -18,7 +19,6 @@ if (process.platform === "win32") app.setAppUserModelId(APP_ID); // Windows 알�
 
 const LAUNCHER_CHECK_MS = 60 * 60_000;
 const CONSOLE_KEEP = 2000;
-const BACKUP_KEEP = 5;
 
 const dataDir = () => app.getPath("userData");
 const runtimeDir = () => path.join(dataDir(), "runtime");
@@ -39,6 +39,7 @@ const T: Record<string, { ko: string; en: string }> = {
   },
   addTitle: { ko: "서버팩 폴더 고르기", en: "Choose a server pack folder" },
   javaTitle: { ko: "java.exe 고르기", en: "Choose java.exe" },
+  backupTitle: { ko: "월드 백업을 둘 폴더 고르기", en: "Choose a folder for world backups" },
 };
 const msg = (k: string, vars: Record<string, string | number> = {}) =>
   (T[k]?.[lang] ?? k).replace(/\{(\w+)\}/g, (m, x) => (x in vars ? String(vars[x]) : m));
@@ -92,6 +93,10 @@ interface ServerView extends ServerConfig {
   javaUse?: { major: number; exe: string; managed: boolean } | null;
   eula: boolean;
   port?: number;
+  /** 지금 설정으로 백업이 들어갈 폴더 */
+  backupsPath: string;
+  /** 서버 폴더가 OneDrive 안에 있음 (동기화가 파일을 잡고 공간을 씀) */
+  oneDrive: boolean;
 }
 
 function viewOf(s: ServerConfig, javas: JavaInstall[]): ServerView {
@@ -105,7 +110,10 @@ function viewOf(s: ServerConfig, javas: JavaInstall[]): ServerView {
     const j = pickJava(javas, needJava);
     javaUse = j ? { major: j.major, exe: j.exe, managed: j.managed } : null;
   }
-  return { ...s, det, needJava, javaUse, eula: eulaAccepted(s.dir), port: serverPort(s.dir) };
+  return {
+    ...s, det, needJava, javaUse, eula: eulaAccepted(s.dir), port: serverPort(s.dir),
+    backupsPath: backupsDir(s.dir, s.backupDir), oneDrive: inOneDrive(s.dir),
+  };
 }
 function views(): ServerView[] {
   const javas = findJavas(runtimeDir());
@@ -162,15 +170,21 @@ async function prepare(serverId: string, progress: ProgressFn, auto: boolean, no
   if (!auto) {
     progress("label.backup", 0, -1);
     try {
-      const where = await backupWorlds(s.dir, BACKUP_KEEP, (d, t) => progress("label.backup", d, t));
-      notices.push(where ? { level: "info", key: "n.backupDone", vars: { path: path.basename(where) } } : { level: "info", key: "n.noWorld" });
+      const where = await backupWorlds(s.dir, {
+        keep: s.backupKeep,
+        root: s.backupDir,
+        onProgress: (d, t) => progress("label.backup", d, t),
+        onPruned: (names) => notices.push({ level: "warn", key: "n.backupPruned", vars: { n: names.length, names: names.join(", ") } }),
+      });
+      notices.push(where ? { level: "info", key: "n.backupDone", vars: { path: where } } : { level: "info", key: "n.noWorld" });
     } catch (e: any) {
-      throw new AppError("n.backupFail", { msg: e?.message ?? String(e) });
+      if (e instanceof AppError) throw e;
+      throw new AppError("n.backupFail", { msg: rawMessage(e) }, explainError(e));
     }
   }
 
   logLine(`start ${s.name} (${det.loader} ${det.loaderVersion ?? ""}, mc ${det.minecraft ?? "?"}): ${cmd.command} ${cmd.args.join(" ")}`);
-  return { ...cmd, serverId, notices };
+  return { ...cmd, serverId, notices, port: serverPort(s.dir) ?? 25565 };
 }
 
 const manager = new ServerManager({ prepare });
@@ -180,7 +194,7 @@ manager.on("phase", (s) => send("phase", s));
 manager.on("players", (p) => send("players", p));
 manager.on("progress", (p) => send("progress", p));
 manager.on("notice", (n) => {
-  logLine(`${n.level} ${n.key} ${JSON.stringify(n.vars ?? {})}`);
+  logLine(`${n.level} ${n.key} ${JSON.stringify(n.vars ?? {})}${n.hint ? ` → ${n.hint.key} ${JSON.stringify(n.hint.vars ?? {})}` : ""}`);
   flushLines(); // 콘솔 줄과 알림 순서가 뒤바뀌지 않게
   send("notice", n);
   if (n.key === "n.crashLoop") {
@@ -241,8 +255,8 @@ function wrap<T>(fn: (...a: any[]) => Promise<T> | T) {
     try {
       return { ok: true, data: await fn(...args) };
     } catch (e: any) {
-      if (e instanceof AppError) return { ok: false, error: e.key, vars: e.vars };
-      return { ok: false, error: e?.message ?? String(e) };
+      if (e instanceof AppError) return { ok: false, error: e.key, vars: e.vars, hint: e.hint };
+      return { ok: false, error: rawMessage(e), hint: explainError(e) };
     }
   };
 }
@@ -324,6 +338,27 @@ function registerIpc() {
     return info;
   }));
 
+  ipcMain.handle("choose-backup-dir", wrap(async (id: string) => {
+    const s = store.get(id);
+    if (!s) throw new AppError("n.noServer");
+    const r = await dialog.showOpenDialog(win!, {
+      title: msg("backupTitle"),
+      defaultPath: backupsDir(s.dir, s.backupDir),
+      properties: ["openDirectory", "createDirectory"],
+    });
+    if (r.canceled || !r.filePaths[0]) return null;
+    const dir = path.resolve(r.filePaths[0]);
+    const inside = (w: string) => {
+      const rel = path.relative(w, dir);
+      return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+    };
+    if (worldFolders(s.dir).some(inside)) throw new AppError("n.backupInsideWorld", { path: dir });
+    // 기본 위치를 고르면 기본으로 되돌림
+    store.update(id, { backupDir: dir.toLowerCase() === backupsDir(s.dir).toLowerCase() ? "" : dir });
+    sendServers();
+    return dir;
+  }));
+
   ipcMain.handle("start", wrap(async (id: string) => {
     const s = store.get(id);
     if (!s) throw new AppError("n.noServer");
@@ -367,7 +402,7 @@ function registerIpc() {
     }
     const s = store.get(arg);
     if (!s) throw new AppError("n.noServer");
-    const target = { server: s.dir, backups: backupsDir(s.dir), mods: path.join(s.dir, "mods"), logs: path.join(s.dir, "logs"), config: path.join(s.dir, "config") }[what];
+    const target = { server: s.dir, backups: backupsDir(s.dir, s.backupDir), mods: path.join(s.dir, "mods"), logs: path.join(s.dir, "logs"), config: path.join(s.dir, "config") }[what];
     if (!target) return;
     if (!fs.existsSync(target)) {
       if (what === "backups") fs.mkdirSync(target, { recursive: true });

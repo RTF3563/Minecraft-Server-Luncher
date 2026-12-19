@@ -32,7 +32,9 @@ function toast(msg, ms = 7000) {
   if (ms) toastTimer = setTimeout(() => (el.hidden = true), ms);
 }
 function showError(r) {
-  toast(has(r.error) ? t(r.error, r.vars || {}) : r.error, 10000);
+  const main = has(r.error) ? t(r.error, r.vars || {}) : r.error;
+  const hint = hintText(r.hint);
+  toast(hint ? `${main}\n↳ ${hint}` : main, hint ? 0 : 10000);
 }
 async function call(fn, ...args) {
   const r = await fn(...args);
@@ -105,9 +107,13 @@ function redrawConsole() {
   consoleEl.appendChild(div);
 }
 function showNotice(n) {
-  const text = `[Furnace] ${t(n.key, n.vars || {})}`;
-  pushLines([{ text, cls: `fur ${n.level}` }]);
-  if (n.level === "error" || n.level === "warn") toast(text.replace(/^\[Furnace\] /, ""), n.level === "error" ? 0 : 8000);
+  const main = t(n.key, n.vars || {});
+  const hint = hintText(n.hint);
+  const items = [{ text: `[Furnace] ${main}`, cls: `fur ${n.level}` }];
+  if (hint) items.push({ text: `  ↳ ${hint}`, cls: "fur hint" });
+  pushLines(items);
+  // 원인 안내가 붙은 알림은 읽을 수 있게 닫을 때까지 둠
+  if (n.level === "error" || n.level === "warn") toast(hint ? `${main}\n↳ ${hint}` : main, n.level === "error" || hint ? 0 : 8000);
 }
 
 // ---- 그리기 ----
@@ -196,7 +202,8 @@ function renderStage() {
   else if (s.needJava) java = t("info.javaWill", { n: s.needJava });
   else java = s.launch === "script" ? "-" : t("info.javaUnknown");
   row(t("info.java"), java, bad ? "bad" : "");
-  row(t("info.backup"), t("info.backupText"));
+  row(t("info.backup"), t("info.backupText", { n: s.backupKeep, where: s.backupDir || t("info.backupDefault") }));
+  if (s.oneDrive) row(t("info.warn"), t("info.oneDrive"), "warn");
   row(t("info.crash"), t("info.crashText"));
 }
 
@@ -308,6 +315,14 @@ function renderSettings() {
   $("jvm").disabled = script;
   updateMem();
 
+  const keep = $("keep");
+  if (document.activeElement !== keep) keep.value = String(s.backupKeep);
+  updateKeep();
+  $("backup-dir").textContent = s.backupsPath;
+  $("backup-dir").title = s.backupsPath;
+  $("backup-reset").disabled = !s.backupDir;
+  $("backup-hint").textContent = t(s.backupDir ? "settings.backupHintCustom" : "settings.backupHintDefault");
+
   $("set-dir").textContent = s.dir;
   $("set-dir").title = s.dir;
   const d = s.det;
@@ -322,11 +337,19 @@ function renderSettings() {
   $("remove-btn").disabled = locked;
 }
 
+function sliderPos(m) {
+  const pos = (Number(m.value) - Number(m.min)) / (Number(m.max) - Number(m.min) || 1);
+  m.parentElement.style.setProperty("--pos", String(pos));
+}
 function updateMem() {
   const m = $("mem");
   $("mem-out").textContent = gb(Number(m.value));
-  const pos = (Number(m.value) - Number(m.min)) / (Number(m.max) - Number(m.min) || 1);
-  m.parentElement.style.setProperty("--pos", String(pos));
+  sliderPos(m);
+}
+function updateKeep() {
+  const m = $("keep");
+  $("keep-out").textContent = t("settings.backupKeepN", { n: m.value });
+  sliderPos(m);
 }
 
 function renderLauncherUpdate(u) {
@@ -502,6 +525,13 @@ $("java-browse").addEventListener("click", async () => {
 $("mem").addEventListener("input", updateMem);
 $("mem").addEventListener("change", () => updateServer({ memoryMb: Number($("mem").value) }));
 $("jvm").addEventListener("change", () => updateServer({ jvmArgs: $("jvm").value.trim() }));
+$("keep").addEventListener("input", updateKeep);
+$("keep").addEventListener("change", () => updateServer({ backupKeep: Number($("keep").value) }));
+$("backup-choose").addEventListener("click", () => {
+  const s = sel();
+  if (s) call(window.fur.chooseBackupDir, s.id);
+});
+$("backup-reset").addEventListener("click", () => updateServer({ backupDir: "" }));
 $("redetect").addEventListener("click", async () => {
   await call(window.fur.refresh);
   const r = await window.fur.javas();
@@ -526,7 +556,12 @@ document.addEventListener("keydown", (e) => {
     $("settings").hidden = true;
     $("eula").hidden = true;
     $("confirm").hidden = true;
+    $("toast").hidden = true;
   }
+});
+// 알림 상자: 클릭하면 닫힘 (글자를 드래그해 복사할 때는 그대로)
+$("toast").addEventListener("click", () => {
+  if (!window.getSelection()?.toString()) $("toast").hidden = true;
 });
 
 // 폴더 끌어다 놓기
